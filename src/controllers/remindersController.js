@@ -15,8 +15,34 @@ const normalizeDaysOfWeek = (value) => {
     .filter(Boolean);
 
   const allowed = new Set(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
-  const normalized = parts.filter((p) => allowed.has(p));
-  return normalized.length ? normalized.join(',') : null;
+  const lowerToCanonical = {
+    mon: 'Mon',
+    tue: 'Tue',
+    wed: 'Wed',
+    thu: 'Thu',
+    fri: 'Fri',
+    sat: 'Sat',
+    sun: 'Sun',
+  };
+
+  const normalized = parts
+    .map((p) => {
+      if (allowed.has(p)) return p;
+      const k = p.toLowerCase();
+      return lowerToCanonical[k] || null;
+    })
+    .filter(Boolean);
+
+  const unique = Array.from(new Set(normalized));
+  return unique.length ? unique.join(',') : null;
+};
+
+const normalizeReminderType = (value) => {
+  if (!value) return null;
+  const t = String(value).trim();
+  if (!t) return null;
+  if (t === 'medication') return 'medicine';
+  return t;
 };
 
 export const getMyReminders = async (req, res) => {
@@ -44,9 +70,14 @@ export const createMyReminder = async (req, res) => {
       return res.status(400).json({ message: 'days_of_week must include Mon..Sun' });
     }
 
+    const normalizedType = normalizeReminderType(type);
+    if (!normalizedType) {
+      return res.status(400).json({ message: 'type is required' });
+    }
+
     const reminder = await createReminder({
       userId: req.user.id,
-      type: String(type),
+      type: normalizedType,
       title: String(title),
       message: message ? String(message) : null,
       timeOfDay: String(time_of_day),
@@ -78,7 +109,7 @@ export const updateMyReminder = async (req, res) => {
     const id = Number(req.params.id);
     const patch = {};
 
-    if (req.body.type !== undefined) patch.type = String(req.body.type);
+    if (req.body.type !== undefined) patch.type = normalizeReminderType(req.body.type);
     if (req.body.title !== undefined) patch.title = String(req.body.title);
     if (req.body.message !== undefined) patch.message = req.body.message ? String(req.body.message) : null;
     if (req.body.time_of_day !== undefined) patch.timeOfDay = String(req.body.time_of_day);

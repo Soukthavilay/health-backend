@@ -18,11 +18,17 @@ export const getDailySummaryController = async (req, res) => {
     const profile = await getProfileByUserId(req.user.id);
     const goalCalories = profile?.daily_calorie_goal || 2000;
 
+    const calories = Number(summary.total_calories) || 0;
+    const protein_g = Number(summary.total_protein) || 0;
+    const carbs_g = Number(summary.total_carbs) || 0;
+    const fat_g = Number(summary.total_fat) || 0;
+
     return res.json({
-      total_calories: Number(summary.total_calories) || 0,
-      protein_g: Number(summary.total_protein) || 0,
-      carbs_g: Number(summary.total_carbs) || 0,
-      fat_g: Number(summary.total_fat) || 0,
+      calories,
+      total_calories: calories,
+      protein_g,
+      carbs_g,
+      fat_g,
       goal_calories: goalCalories,
     });
   } catch (err) {

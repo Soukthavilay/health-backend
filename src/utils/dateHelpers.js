@@ -48,7 +48,11 @@ export const getTodayDate = () => {
 };
 
 export const getDateRange = (fromDate, toDate) => {
-  const from = fromDate ? parseDate(fromDate) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-  const to = toDate ? parseDate(toDate) : new Date();
+  const rawFrom = fromDate ? parseDate(fromDate) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const rawTo = toDate ? parseDate(toDate) : new Date();
+
+  const from = getStartOfDay(rawFrom);
+  const to = getEndOfDay(rawTo);
+
   return { from, to };
 };

@@ -36,7 +36,7 @@ export const getMealLogsByDate = async ({ userId, date }) => {
   const [rows] = await pool.query(
     `SELECT ml.id, ml.user_id, ml.food_id, ml.custom_name, ml.meal_type, ml.grams,
             ml.calculated_calories, ml.calculated_protein, ml.calculated_carbs, ml.calculated_fat,
-            ml.date, f.name as food_name
+            ml.date, ml.created_at as logged_at, f.name as food_name
      FROM MealLogs ml
      LEFT JOIN Foods f ON ml.food_id = f.id
      WHERE ml.user_id = ? AND ml.date = ?

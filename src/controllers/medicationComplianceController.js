@@ -22,10 +22,6 @@ export const markDone = async (req, res) => {
       return res.status(404).json({ message: 'Reminder not found' });
     }
 
-    if (reminder.type !== 'medicine') {
-      return res.status(400).json({ message: 'This endpoint is only for medicine reminders' });
-    }
-
     const doneAtDate = done_at ? new Date(done_at) : new Date();
 
     if (doneAtDate > new Date()) {

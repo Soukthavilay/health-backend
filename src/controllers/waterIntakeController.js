@@ -92,7 +92,8 @@ export const getWeeklyWaterIntake = async (req, res) => {
 
     const dataMap = {};
     data.forEach((row) => {
-      dataMap[row.date] = Number(row.total_ml);
+      const key = typeof row.date === 'string' ? row.date.slice(0, 10) : formatDate(row.date);
+      dataMap[key] = Number(row.total_ml);
     });
 
     const result = last7Days.map((date) => ({

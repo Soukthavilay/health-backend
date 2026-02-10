@@ -1,8 +1,9 @@
 import { getWaterIntakeWeekly } from '../models/waterIntakeModel.js';
-import { getExerciseStats, getStreak } from '../models/exerciseModel.js';
-import { getAverageStats } from '../models/sleepModel.js';
+import { getExerciseStats, getExerciseLogs, getStreak } from '../models/exerciseModel.js';
+import { getAverageStats, getSleepLogs as getSleepLogsModel } from '../models/sleepModel.js';
 import { getDailySummary } from '../models/mealLogModel.js';
 import { getHealthStatsByUser } from '../models/healthStatModel.js';
+import { getProfileByUserId } from '../models/profileModel.js';
 import { generateWeeklyInsights, calculateWeekDates, calculateMonthDates } from '../utils/reportGenerator.js';
 import { formatDate } from '../utils/dateHelpers.js';
 
@@ -15,16 +16,19 @@ export const getWeeklyReport = async (req, res) => {
     const startDate = new Date(week_start);
     const endDate = new Date(week_end);
 
-    const [waterData, exerciseStats, sleepStats, streakData] = await Promise.all([
+    const [waterData, exerciseStats, sleepStats, streakData, exerciseLogs, sleepLogs] = await Promise.all([
       getWaterIntakeWeekly({ userId: req.user.id, startDate: week_start, endDate: week_end }),
       getExerciseStats({ userId: req.user.id, fromDate: startDate, toDate: endDate }),
       getAverageStats({ userId: req.user.id, days: 7 }),
       getStreak({ userId: req.user.id }),
+      getExerciseLogs({ userId: req.user.id, fromDate: startDate, toDate: endDate }),
+      getSleepLogsModel({ userId: req.user.id, fromDate: startDate, toDate: endDate }),
     ]);
 
     const waterMap = {};
     waterData.forEach((row) => {
-      waterMap[row.date] = Number(row.total_ml);
+      const key = typeof row.date === 'string' ? row.date.slice(0, 10) : formatDate(row.date);
+      waterMap[key] = Number(row.total_ml);
     });
 
     const dates = [];
@@ -36,6 +40,32 @@ export const getWeeklyReport = async (req, res) => {
       date,
       total_ml: waterMap[date] || 0,
     }));
+
+    const exerciseDayMap = {};
+    (exerciseLogs || []).forEach((log) => {
+      const d = formatDate(log.exercised_at);
+      exerciseDayMap[d] = (exerciseDayMap[d] || 0) + Number(log.duration_min || 0);
+    });
+
+    const exerciseDailyData = dates.map((date) => ({
+      date,
+      total_minutes: exerciseDayMap[date] || 0,
+    }));
+
+    const sleepDayMap = {};
+    (sleepLogs || []).forEach((log) => {
+      const d = formatDate(log.wake_time || log.sleep_time);
+      const hours = Number(log.duration_hours || 0);
+      if (!sleepDayMap[d]) sleepDayMap[d] = { total: 0, count: 0 };
+      sleepDayMap[d].total += hours;
+      sleepDayMap[d].count += 1;
+    });
+
+    const sleepDailyData = dates.map((date) => {
+      const agg = sleepDayMap[date];
+      const duration = agg && agg.count ? agg.total / agg.count : 0;
+      return { date, duration_hours: Number(duration.toFixed(2)) };
+    });
 
     const avgWater = waterDailyData.reduce((sum, d) => sum + d.total_ml, 0) / 7;
 
@@ -55,20 +85,29 @@ export const getWeeklyReport = async (req, res) => {
       ? Number(sleepStats[0].avg_duration) 
       : 0;
 
+    const totalSessions = exerciseStats.reduce((sum, row) => sum + Number(row.total_sessions), 0);
+    const waterGoal = 2000;
+    const waterCompliance = avgWater > 0 ? Math.round((avgWater / waterGoal) * 100) : 0;
+
     const reportData = {
       water: {
         daily_data: waterDailyData,
         avg_ml: Math.round(avgWater),
+        compliance_percent: waterCompliance,
       },
       exercise: {
         total_minutes: totalExerciseMinutes,
         total_calories: totalExerciseCalories,
-        sessions: exerciseStats.reduce((sum, row) => sum + Number(row.total_sessions), 0),
+        total_sessions: totalSessions,
+        sessions: totalSessions,
+        current_streak: streakData?.current_streak || 0,
         streak: streakData?.current_streak || 0,
         by_type: exerciseByType,
+        daily_data: exerciseDailyData,
       },
       sleep: {
         avg_hours: Number(avgSleepHours.toFixed(1)),
+        daily_data: sleepDailyData,
       },
       nutrition: {
         avg_calories: 0,
@@ -106,20 +145,26 @@ export const getMonthlyReport = async (req, res) => {
     const startDate = new Date(month_start);
     const endDate = new Date(month_end);
 
-    const [exerciseStats, bmiStats] = await Promise.all([
+    const [exerciseStats, bmiStats, streakData, waterData, sleepLogs, profile] = await Promise.all([
       getExerciseStats({ userId: req.user.id, fromDate: startDate, toDate: endDate }),
       getHealthStatsByUser(req.user.id),
+      getStreak({ userId: req.user.id }),
+      getWaterIntakeWeekly({ userId: req.user.id, startDate: month_start, endDate: month_end }),
+      getSleepLogsModel({ userId: req.user.id, fromDate: startDate, toDate: endDate }),
+      getProfileByUserId(req.user.id),
     ]);
 
     let totalExerciseMinutes = 0;
     let totalExerciseCalories = 0;
+    let totalExerciseSessions = 0;
 
-    exerciseStats.forEach((row) => {
+    (exerciseStats || []).forEach((row) => {
       totalExerciseMinutes += Number(row.total_minutes);
       totalExerciseCalories += Number(row.total_calories);
+      totalExerciseSessions += Number(row.total_sessions);
     });
 
-    const monthBmiStats = bmiStats.filter((stat) => {
+    const monthBmiStats = (bmiStats || []).filter((stat) => {
       const statDate = new Date(stat.recorded_at);
       return statDate >= startDate && statDate <= endDate;
     });
@@ -128,12 +173,50 @@ export const getMonthlyReport = async (req, res) => {
       ? Number(monthBmiStats[0].bmi) - Number(monthBmiStats[monthBmiStats.length - 1].bmi)
       : 0;
 
+    const waterMap = {};
+    (waterData || []).forEach((row) => {
+      const key = typeof row.date === 'string' ? row.date.slice(0, 10) : formatDate(row.date);
+      waterMap[key] = Number(row.total_ml);
+    });
+
+    const dates = [];
+    for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
+      dates.push(formatDate(d));
+    }
+
+    const waterDaily = dates.map((date) => ({ date, total_ml: waterMap[date] || 0 }));
+    const waterSum = waterDaily.reduce((sum, d) => sum + Number(d.total_ml || 0), 0);
+    const daysCount = dates.length || 1;
+    const avgWater = waterSum / daysCount;
+    const waterGoal = profile?.daily_water_goal_ml || 2000;
+    const waterCompliance = avgWater > 0 ? Math.round((avgWater / waterGoal) * 100) : 0;
+
+    const sleepSum = (sleepLogs || []).reduce((sum, log) => sum + Number(log.duration_hours || 0), 0);
+    const sleepAvg = (sleepLogs || []).length ? sleepSum / sleepLogs.length : 0;
+
     return res.json({
       summary: {
         month_start,
         month_end,
         total_exercise_minutes: totalExerciseMinutes,
         total_exercise_calories: totalExerciseCalories,
+        bmi_change: Number(bmiTrend.toFixed(2)),
+      },
+      water: {
+        avg_ml: Math.round(avgWater),
+        compliance_percent: waterCompliance,
+        daily_data: waterDaily,
+      },
+      exercise: {
+        total_minutes: totalExerciseMinutes,
+        total_calories: totalExerciseCalories,
+        total_sessions: totalExerciseSessions,
+        longest_streak: streakData?.longest_streak || 0,
+      },
+      sleep: {
+        avg_hours: Number(sleepAvg.toFixed(1)),
+      },
+      month_over_month: {
         bmi_change: Number(bmiTrend.toFixed(2)),
       },
       trends: {

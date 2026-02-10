@@ -7,18 +7,22 @@ const VALID_MEAL_TYPES = ['breakfast', 'lunch', 'dinner', 'snack'];
 
 export const logMeal = async (req, res) => {
   try {
-    const { food_id, custom_name, meal_type, grams, date } = req.body;
+    const { food_id, custom_name, food_name, meal_type, grams, calories, date } = req.body;
 
     if (!meal_type || !VALID_MEAL_TYPES.includes(meal_type)) {
       return res.status(400).json({ message: 'meal_type is required and must be one of: ' + VALID_MEAL_TYPES.join(', ') });
     }
 
-    if (!grams || grams < 1 || grams > 5000) {
-      return res.status(400).json({ message: 'grams must be between 1 and 5000' });
+    const resolvedCustomName = custom_name || food_name || null;
+
+    if (!food_id && !resolvedCustomName) {
+      return res.status(400).json({ message: 'Either food_id or custom_name/food_name is required' });
     }
 
-    if (!food_id && !custom_name) {
-      return res.status(400).json({ message: 'Either food_id or custom_name is required' });
+    // grams is required when logging by food_id; for custom meals default to 100g
+    const resolvedGrams = food_id ? Number(grams) : Number(grams || 100);
+    if (!resolvedGrams || resolvedGrams < 1 || resolvedGrams > 5000) {
+      return res.status(400).json({ message: 'grams must be between 1 and 5000' });
     }
 
     const mealDate = date || getTodayDate();
@@ -30,10 +34,11 @@ export const logMeal = async (req, res) => {
       if (!food) {
         return res.status(404).json({ message: 'Food not found' });
       }
-      calculatedNutrition = calculateNutrition(food, Number(grams));
+      calculatedNutrition = calculateNutrition(food, resolvedGrams);
     } else {
+      const cals = calories !== undefined ? Number(calories) : 0;
       calculatedNutrition = {
-        calories: 0,
+        calories: isNaN(cals) ? 0 : cals,
         protein: 0,
         carbs: 0,
         fat: 0,
@@ -43,9 +48,9 @@ export const logMeal = async (req, res) => {
     const mealLog = await createMealLog({
       userId: req.user.id,
       foodId: food_id || null,
-      customName: custom_name || null,
+      customName: resolvedCustomName,
       mealType: meal_type,
-      grams: Number(grams),
+      grams: resolvedGrams,
       calculatedNutrition,
       date: mealDate,
     });
@@ -70,34 +75,21 @@ export const getMealsByDateController = async (req, res) => {
       date,
     });
 
-    const grouped = {
-      breakfast: [],
-      lunch: [],
-      dinner: [],
-      snacks: [],
-    };
+    const result = (Array.isArray(meals) ? meals : []).map((meal) => ({
+      id: meal.id,
+      food_id: meal.food_id,
+      meal_type: meal.meal_type,
+      food_name: meal.food_name || meal.custom_name,
+      custom_name: meal.custom_name,
+      grams: meal.grams,
+      calories: Number(meal.calculated_calories) || 0,
+      protein_g: Number(meal.calculated_protein) || 0,
+      carbs_g: Number(meal.calculated_carbs) || 0,
+      fat_g: Number(meal.calculated_fat) || 0,
+      logged_at: meal.logged_at,
+    }));
 
-    meals.forEach((meal) => {
-      const mealData = {
-        id: meal.id,
-        food_id: meal.food_id,
-        food_name: meal.food_name || meal.custom_name,
-        custom_name: meal.custom_name,
-        grams: meal.grams,
-        calculated_calories: meal.calculated_calories,
-        calculated_protein: meal.calculated_protein,
-        calculated_carbs: meal.calculated_carbs,
-        calculated_fat: meal.calculated_fat,
-      };
-
-      if (meal.meal_type === 'snack') {
-        grouped.snacks.push(mealData);
-      } else {
-        grouped[meal.meal_type].push(mealData);
-      }
-    });
-
-    return res.json(grouped);
+    return res.json(result);
   } catch (err) {
     console.error('Get meals by date error', err);
     return res.status(500).json({ message: 'Server error' });
